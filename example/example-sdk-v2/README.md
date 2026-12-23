@@ -131,13 +131,13 @@ Shows flyout implementation:
 -   Instance information
 -   Asset selection within flyouts
 
-### 8. OAuth Integration ([pages/oauth/agility-api-offline.tsx](pages/oauth/agility-api-offline.tsx))
+### 8. OAuth Integration ([app/oauth/agility-api-offline/page.tsx](app/oauth/agility-api-offline/page.tsx))
 
 Demonstrates OAuth flow for Agility API offline access:
 
 -   Handle OAuth authorization
 -   Exchange authorization code for access token
--   Redirect handling
+-   Return the token only to the Content Manager: an exact list of origins and a single-use `state` ([lib/oauth-redirect.ts](lib/oauth-redirect.ts))
 
 ### 9. Installation Flow ([pages/install.tsx](pages/install.tsx))
 
