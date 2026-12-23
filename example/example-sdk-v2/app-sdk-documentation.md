@@ -984,20 +984,33 @@ Apps can integrate with external services using OAuth.
 ]
 ```
 
-**OAuth Flow** (`/app/oauth/agility-api-offline/page.tsx`):
+**OAuth Flow** (`/app/oauth/agility-api-offline/page.tsx`, with `/lib/oauth-redirect.ts`):
+
+Agility opens the connection page in a popup with `?redirect_uri=<Content Manager>/oauth-return/<id>`. The page finishes by navigating there with the token in the URL fragment. That token is the user's access, so the page must never send it to an address it was merely given:
+
+-   **Check `redirect_uri` against an exact list** of Content Manager origins and the `/oauth-return/` path, before the flow starts and again when it returns. `allowedRedirectUri()` in `lib/oauth-redirect.ts` does this.
+-   **Use a random, single-use `state`** and keep the return address in `sessionStorage` under it. Never put the return address itself in `state`. A flow this tab did not start is refused.
+-   **Don't log the code or the token.**
 
 ```typescript
 "use client"
 
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
+
+import { allowedRedirectUri, newState, rememberRedirect, takeRedirect } from "@/lib/oauth-redirect"
 
 export default function AgilityAPI() {
+	const [error, setError] = useState<string | null>(null)
+
 	useEffect(() => {
 		const params = new URLSearchParams(window.location.search)
 		const code = params.get("code")
-		const redirect_uri = params.get("redirect_uri")
 
 		if (code) {
+			// Back from the sign-in: only a flow this tab started may finish.
+			const redirectUri = takeRedirect(params.get("state"))
+			if (!redirectUri) return setError("This sign-in was not started from this window.")
+
 			// Exchange code for token
 			const formData = new FormData()
 			formData.append("code", code)
@@ -1009,20 +1022,29 @@ export default function AgilityAPI() {
 				.then((res) => res.text())
 				.then((token) => {
 					// Redirect back with token
-					window.location.href = `${redirect_uri}#${encodeURIComponent(token)}`
+					window.location.href = `${redirectUri}#${encodeURIComponent(token)}`
 				})
-		} else {
-			// Start OAuth flow
-			const authUrl = `https://mgmt.aglty.io/oauth/authorize?response_type=code&redirect_uri=${encodeURIComponent(
-				window.location.href
-			)}&scope=offline_access`
-			window.location.href = authUrl
+			return
 		}
+
+		// Start OAuth flow, but only for a return address that is Agility's.
+		const redirectUri = allowedRedirectUri(params.get("redirect_uri"))
+		if (!redirectUri) return setError("Open this page from the app's settings in Agility CMS.")
+
+		const state = newState()
+		rememberRedirect(state, redirectUri)
+
+		const thisPage = `${window.location.origin}${window.location.pathname}`
+		window.location.href = `https://mgmt.aglty.io/oauth/authorize?response_type=code&redirect_uri=${encodeURIComponent(
+			thisPage
+		)}&scope=offline_access&state=${encodeURIComponent(state)}`
 	}, [])
 
-	return <div>Authenticating...</div>
+	return <div>{error ?? "Authenticating..."}</div>
 }
 ```
+
+The page in this example also handles a failed sign-in and a failed token exchange.
 
 ---
 

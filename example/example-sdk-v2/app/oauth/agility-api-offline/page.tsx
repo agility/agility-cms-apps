@@ -1,81 +1,83 @@
 'use client'
 
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
 
+import { allowedRedirectUri, newState, rememberRedirect, takeRedirect } from "@/lib/oauth-redirect"
+
+const NOT_FROM_AGILITY = "This page can only be opened from the app's settings in Agility CMS."
+const NOT_STARTED_HERE = "This sign-in was not started from this window. Close it and connect again from Agility CMS."
+const FAILED = "Could not connect. Close this window and try again."
+
+/**
+ * The "Agility API Offline Access" connection (see public/.well-known/agility-app.json).
+ *
+ * Agility opens this page in a popup with ?redirect_uri=<its own return page>.
+ * The page sends the user to the Agility sign-in, which sends them back here
+ * with a code. The token for that code then goes to the return page in the URL
+ * fragment.
+ *
+ * That token is the user's access, so where it goes is never taken on trust:
+ * the return address is checked against lib/oauth-redirect before the flow
+ * starts and again when it comes back, and the OAuth `state` is a random value
+ * kept in this tab, so a flow started anywhere else is refused.
+ */
 export default function AgilityAPI() {
+	const [error, setError] = useState<string | null>(null)
+
 	useEffect(() => {
 		let active = true
-		const params = window.location.search
-		let code = ""
-		let state = ""
-		let redirect_uri = ""
-		if (params) {
-			console.log("PARAMS", params)
+		const urlParams = new URLSearchParams(window.location.search)
+		const code = urlParams.get("code")
 
-			const urlParams = new URLSearchParams(params)
-			redirect_uri = urlParams.get("redirect_uri") || ""
-			code = urlParams.get("code") || ""
-			state = urlParams.get("state") || ""
+		// Back from the Agility sign-in.
+		if (code || urlParams.get("error")) {
+			const redirectUri = takeRedirect(urlParams.get("state"))
+			if (!redirectUri) return setError(NOT_STARTED_HERE)
+			if (!code) return setError(FAILED)
 
-			console.log("redirect_uri", redirect_uri, "code", code, "state", state)
+			const formData = new FormData()
+			formData.append("code", code)
 
-			if (code) {
-				//todo: get the token...
-				console.log("Got the code!", code)
-				redirect_uri = state
+			fetch("https://mgmt.aglty.io/oauth/token", {
+				method: "post",
+				body: formData
+			})
+				.then(async (res) => {
+					const token = await res.text()
+					if (!active) return
+					if (!res.ok) return setError(FAILED)
 
-				const formData = new FormData()
-				formData.append("code", code)
-
-				fetch("https://mgmt.aglty.io/oauth/token", {
-					method: "post",
-					body: formData
+					//kick back to the redirect uri with the token in the hash...
+					window.location.href = `${redirectUri}#${encodeURIComponent(token)}`
 				})
-					.then((res) => {
-						if (!active) return
-						res.text().then((str) => {
-							if (res.ok) {
-								console.log("GOT TOKEN RES", str)
+				.catch(() => {
+					if (active) setError(FAILED)
+				})
 
-								//kick back to the redirect uri with a hash code...
-								const returnUrl = `${redirect_uri}#${encodeURIComponent(str)}`
-								console.log("Return Url", returnUrl)
-								window.location.href = returnUrl
-							} else {
-								console.error("Could not get token: ", res.status, res.statusText, str)
-							}
-						})
-					})
-					.catch((reason) => {
-						if (!active) return
-						console.error("Error getting token", reason)
-					})
-
-				return
+			return () => {
+				active = false
 			}
 		}
 
-		//build the auth string...
-		let retUrl = window.location.href
-		if (retUrl.includes("?")) retUrl = retUrl.substring(0, retUrl.indexOf("?"))
+		// Opened by Agility: start the flow.
+		const redirectUri = allowedRedirectUri(urlParams.get("redirect_uri"))
+		if (!redirectUri) return setError(NOT_FROM_AGILITY)
 
-		//put the redirect url in the state so we know where to kick back to...
-		const stateStr = redirect_uri
-		const url = `https://mgmt.aglty.io/oauth/authorize?response_type=code&redirect_uri=${encodeURIComponent(
-			retUrl
-		)}&scope=offline_access&state=${encodeURIComponent(stateStr)}`
+		const state = newState()
+		rememberRedirect(state, redirectUri)
 
-		console.log(url)
-		window.location.href = url
-
-		return () => {
-			active = false
-		}
+		// The sign-in returns to this page, without its query string.
+		const thisPage = `${window.location.origin}${window.location.pathname}`
+		window.location.href =
+			`https://mgmt.aglty.io/oauth/authorize?response_type=code` +
+			`&redirect_uri=${encodeURIComponent(thisPage)}` +
+			`&scope=offline_access&state=${encodeURIComponent(state)}`
 	}, [])
 
 	return (
 		<main className="m-10">
-			<h1 className="text-3xl font-bold">AUTH AGILITY API OFFLINE</h1>
+			<h1 className="text-3xl font-bold">Connecting to Agility</h1>
+			{error && <p className="mt-4">{error}</p>}
 		</main>
 	)
 }
